@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simple Alarm Clock</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      transition: background 0.2s;
+    }
+
+    body.ringing {
+      animation: flash 0.5s infinite;
+    }
+
+    @keyframes flash {
+      0%, 100% { background: #0d1117; }
+      50%       { background: #1a3a5c; }
+    }
+
+    h1 {
+      font-size: 1rem;
+      letter-spacing: 0.3em;
+      color: #58a6ff;
+      text-transform: uppercase;
+      margin-bottom: 2rem;
+      opacity: 0.8;
+    }
+
+    #clock {
+      font-size: clamp(3rem, 15vw, 7rem);
+      letter-spacing: 0.05em;
+      color: #e6edf3;
+      text-shadow: 0 0 20px rgba(88, 166, 255, 0.4);
+      margin-bottom: 2.5rem;
+      line-height: 1;
+    }
+
+    .card {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 12px;
+      padding: 2rem 2.5rem;
+      width: min(90vw, 380px);
+      display: flex;
+      flex-direction: column;
+      gap: 1.2rem;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    label {
+      font-size: 0.75rem;
+      letter-spacing: 0.15em;
+      color: #8b949e;
+      text-transform: uppercase;
+      flex-shrink: 0;
+      width: 4.5rem;
+    }
+
+    input[type="time"] {
+      flex: 1;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      color: #58a6ff;
+      font-family: inherit;
+      font-size: 1.4rem;
+      padding: 0.5rem 0.75rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    input[type="time"]:focus {
+      border-color: #58a6ff;
+    }
+
+    #status {
+      font-size: 0.85rem;
+      color: #8b949e;
+      min-height: 1.2em;
+      letter-spacing: 0.05em;
+    }
+
+    #status.active  { color: #3fb950; }
+    #status.ringing { color: #f78166; }
+
+    .buttons {
+      display: flex;
+      gap: 0.75rem;
+    }
+
+    button {
+      flex: 1;
+      padding: 0.65rem 1rem;
+      border: none;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+
+    button:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    #btn-set {
+      background: #238636;
+      color: #e6edf3;
+    }
+
+    #btn-set:hover:not(:disabled) { background: #2ea043; }
+
+    #btn-cancel {
+      background: #21262d;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+    }
+
+    #btn-cancel:hover:not(:disabled) { background: #30363d; }
+
+    #btn-snooze {
+      background: #1f6feb;
+      color: #e6edf3;
+    }
+
+    #btn-snooze:hover:not(:disabled) { background: #388bfd; }
+
+    #btn-stop {
+      background: #da3633;
+      color: #e6edf3;
+    }
+
+    #btn-stop:hover:not(:disabled) { background: #f85149; }
+
+    .alarm-controls { display: none; }
+    .alarm-controls.visible { display: flex; }
+  </style>
+</head>
+<body>
+  <h1>Simple Alarm Clock</h1>
+  <div id="clock">00:00:00</div>
+
+  <div class="card">
+    <div class="row">
+      <label for="alarm-time">Alarm</label>
+      <input type="time" id="alarm-time">
+    </div>
+
+    <div id="status">アラームは設定されていません</div>
+
+    <div class="buttons" id="set-controls">
+      <button id="btn-set">セット</button>
+      <button id="btn-cancel" disabled>キャンセル</button>
+    </div>
+
+    <div class="buttons alarm-controls" id="ring-controls">
+      <button id="btn-snooze">スヌーズ (5分)</button>
+      <button id="btn-stop">停止</button>
+    </div>
+  </div>
+
+  <script>
+    const clockEl   = document.getElementById('clock');
+    const statusEl  = document.getElementById('status');
+    const timeInput = document.getElementById('alarm-time');
+    const btnSet    = document.getElementById('btn-set');
+    const btnCancel = document.getElementById('btn-cancel');
+    const btnSnooze = document.getElementById('btn-snooze');
+    const btnStop   = document.getElementById('btn-stop');
+    const setCtrl   = document.getElementById('set-controls');
+    const ringCtrl  = document.getElementById('ring-controls');
+
+    let alarmTime   = null;
+    let audioCtx    = null;
+    let alarmNodes  = [];
+    let ringing     = false;
+
+    function getAudioCtx() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      return audioCtx;
+    }
+
+    function playBeep() {
+      const ctx  = getAudioCtx();
+      const pattern = [880, 0, 880, 0, 1046];
+      let t = ctx.currentTime;
+
+      pattern.forEach(freq => {
+        if (freq === 0) { t += 0.1; return; }
+        const osc  = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.4, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+        osc.start(t);
+        osc.stop(t + 0.25);
+        alarmNodes.push(osc);
+        t += 0.3;
+      });
+
+      return t - ctx.currentTime;
+    }
+
+    let beepInterval = null;
+
+    function startRinging() {
+      ringing = true;
+      document.body.classList.add('ringing');
+      statusEl.textContent  = '⏰ アラーム発火中！';
+      statusEl.className    = 'ringing';
+      setCtrl.style.display = 'none';
+      ringCtrl.classList.add('visible');
+
+      const repeat = () => { if (ringing) playBeep(); };
+      repeat();
+      beepInterval = setInterval(repeat, 2000);
+    }
+
+    function stopRinging() {
+      ringing = false;
+      clearInterval(beepInterval);
+      beepInterval = null;
+      alarmNodes.forEach(n => { try { n.stop(); } catch(_) {} });
+      alarmNodes = [];
+      document.body.classList.remove('ringing');
+      ringCtrl.classList.remove('visible');
+      setCtrl.style.display = '';
+    }
+
+    function pad(n) { return String(n).padStart(2, '0'); }
+
+    function tickClock() {
+      const now = new Date();
+      const hh  = pad(now.getHours());
+      const mm  = pad(now.getMinutes());
+      const ss  = pad(now.getSeconds());
+      clockEl.textContent = `${hh}:${mm}:${ss}`;
+
+      if (alarmTime && !ringing) {
+        const [ah, am] = alarmTime.split(':').map(Number);
+        if (now.getHours() === ah && now.getMinutes() === am && now.getSeconds() === 0) {
+          startRinging();
+        }
+      }
+    }
+
+    setInterval(tickClock, 1000);
+    tickClock();
+
+    btnSet.addEventListener('click', () => {
+      const val = timeInput.value;
+      if (!val) { statusEl.textContent = '時刻を入力してください'; return; }
+      alarmTime = val;
+      const [h, m] = val.split(':');
+      statusEl.textContent = `✓ ${h}:${m} にアラームをセット`;
+      statusEl.className   = 'active';
+      btnSet.disabled      = true;
+      btnCancel.disabled   = false;
+      getAudioCtx();
+    });
+
+    btnCancel.addEventListener('click', () => {
+      alarmTime            = null;
+      statusEl.textContent = 'アラームはキャンセルされました';
+      statusEl.className   = '';
+      btnSet.disabled      = false;
+      btnCancel.disabled   = true;
+    });
+
+    btnStop.addEventListener('click', () => {
+      stopRinging();
+      alarmTime            = null;
+      statusEl.textContent = 'アラームを停止しました';
+      statusEl.className   = '';
+      btnSet.disabled      = false;
+      btnCancel.disabled   = true;
+    });
+
+    btnSnooze.addEventListener('click', () => {
+      stopRinging();
+      const snooze = new Date(Date.now() + 5 * 60 * 1000);
+      alarmTime = `${pad(snooze.getHours())}:${pad(snooze.getMinutes())}`;
+      statusEl.textContent = `💤 スヌーズ中 — ${alarmTime} に再鳴動`;
+      statusEl.className   = 'active';
+      btnSet.disabled      = true;
+      btnCancel.disabled   = false;
+    });
+  </script>
+</body>
+</html>
